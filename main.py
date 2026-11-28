@@ -25,6 +25,7 @@ try:
     from clashroyalebuildabot.actions.generic.action import Action
     from clashroyalebuildabot.api import EventHub, create_app
     from clashroyalebuildabot.api.security import is_loopback
+    from clashroyalebuildabot.bot.aggressive_policy import AggressivePolicy
     from clashroyalebuildabot.bot.controller import BotController
     from clashroyalebuildabot.bot.policy import Policy
     from clashroyalebuildabot.config import Config, load_config
@@ -33,10 +34,16 @@ except Exception as e:
     raise WikifiedError("001", "Missing imports.") from e
 
 
-# Your own Policy here replaces the actions' scoring; see "Writing a
-# policy" in docs/bot-development.md. None: bot.policy in the config decides.
-POLICY: Policy | None = None
+# ── Política ────────────────────────────────────────────────────────
+# AggressivePolicy: motor tático centralizado que substitui o scoring
+# individual de cada Action. Troque por None para voltar ao ScoringPolicy.
+POLICY: Policy | None = AggressivePolicy()
 
+# ── Deck ────────────────────────────────────────────────────────────
+# IMPORTANTE: troque estas 8 cartas pelas do SEU deck atual.
+# Use os nomes exatos de clashroyalebuildabot/game/cards.py.
+# Exemplo: se seu deck tem Hog Rider, troque uma entry por HogRiderAction
+# (ou crie uma Action simples para a carta que faltar).
 ACTIONS: list[type[Action]] = [
     ArchersAction,
     GoblinBarrelAction,
@@ -66,6 +73,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         type=int,
         default=8000,
         help="port for the API (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--start",
+        action="store_true",
+        help="auto-start the bot immediately (sets auto_start_game=true)",
     )
     return parser.parse_args(argv)
 
@@ -128,6 +140,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     try:
         config = load_config()
+        if args.start:
+            config.bot.auto_start_game = True
         run(config, args.host, args.port, open_browser=not args.headless)
     except WikifiedError:
         raise
