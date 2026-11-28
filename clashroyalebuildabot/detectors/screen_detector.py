@@ -132,4 +132,53 @@ class ScreenDetector:
             return ScreenName.END_OF_GAME
         if self._shows(image, "ok", RESULTS_CENTRE_OK_BOX):
             return ScreenName.BYPASS_END_OF_GAME
+        if ScreenDetector._debug_counter % 20 == 1:
+            self._scan_offsets(image)
         return ScreenName.UNKNOWN
+
+    def _scan_offsets(self, image: np.ndarray) -> None:
+        """Debug: find where the timer and elixir number actually are."""
+        import cv2
+
+        cv2.imwrite(
+            "debug_unknown_frame.png", cv2.cvtColor(image, cv2.COLOR_RGB2BGR)
+        )
+        h, w = image.shape[:2]
+
+        def shifted(box, dx, dy):
+            l, t, r, b = box
+            if l + dx < 0 or t + dy < 0 or r + dx > w or b + dy > h:
+                return None
+            return (l + dx, t + dy, r + dx, b + dy)
+
+        timer_hits = []
+        for dy in range(-40, 41, 2):
+            for dx in range(-40, 1, 4):
+                box = shifted(TIMER_BOX, dx, dy)
+                if box is None:
+                    continue
+                ((text, conf),) = self.timer.read_scored([crop(image, box)])
+                if timer_reader.parse(text) is not None and conf >= 0.95:
+                    timer_hits.append((conf, dx, dy, text))
+        elixir_hits = []
+        for dy in range(-40, 41, 2):
+            for dx in range(-40, 41, 4):
+                box = shifted(ELIXIR_NUMBER_BOX, dx, dy)
+                if box is None:
+                    continue
+                ((text, conf),) = self.elixir.read_scored([crop(image, box)])
+                if text and conf >= 0.95:
+                    elixir_hits.append((conf, dx, dy, text))
+        bar = elixir_reader.bar_shows(image)
+        logger.info(
+            f"SCAN timer: {len(timer_hits)} hits "
+            f"dys={sorted({h[2] for h in timer_hits})} "
+            f"dxs={sorted({h[1] for h in timer_hits})} "
+            f"best={max(timer_hits) if timer_hits else None}"
+        )
+        logger.info(
+            f"SCAN elixir: {len(elixir_hits)} hits "
+            f"dys={sorted({h[2] for h in elixir_hits})} "
+            f"dxs={sorted({h[1] for h in elixir_hits})} "
+            f"best={max(elixir_hits) if elixir_hits else None} bar={bar}"
+        )
