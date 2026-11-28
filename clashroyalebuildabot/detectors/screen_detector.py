@@ -78,13 +78,21 @@ class ScreenDetector:
         ((text, confidence),) = self.timer.read_scored(
             [crop(image, TIMER_BOX)]
         )
-        if (
-            timer_reader.parse(text) is None
-            or confidence < BATTLE_TIMER_CONFIDENCE
-        ):
+        parsed = timer_reader.parse(text)
+        if ScreenDetector._debug_counter % 10 == 0:
+            logger.debug(
+                f"in_battle: timer='{text}' conf={confidence:.3f} "
+                f"parsed={parsed} shape={image.shape}"
+            )
+        if parsed is None or confidence < BATTLE_TIMER_CONFIDENCE:
             return False
         (number,) = self.elixir.read([crop(image, ELIXIR_NUMBER_BOX)])
-        return number is not None or elixir_reader.bar_shows(image)
+        bar = elixir_reader.bar_shows(image)
+        if ScreenDetector._debug_counter % 10 == 0:
+            logger.debug(
+                f"in_battle: elixir_number={number} bar_shows={bar}"
+            )
+        return number is not None or bar
 
     _debug_counter: int = 0
 
