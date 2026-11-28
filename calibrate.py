@@ -92,9 +92,9 @@ def main():
     adb_cmd(serial, "shell", "wm", "density", str(DISPLAY_DENSITY))
     print(f"[OK] Display configurado: {DISPLAY_WIDTH}x{DISPLAY_HEIGHT} @ {DISPLAY_DENSITY} DPI")
 
-    # Espera o jogo re-renderizar
-    print("[INFO] Aguardando 3s para o jogo re-renderizar...")
-    time.sleep(3)
+    # Espera o jogo re-renderizar após a mudança de DPI
+    print("[INFO] Aguardando 8s para o jogo re-renderizar após mudança de DPI...")
+    time.sleep(8)
 
     # === 2. Inicia JPEG server ===
     print("[INFO] Iniciando JPEG server...")
@@ -104,28 +104,36 @@ def main():
         screen = JpegScreen(serial)
     except Exception as e:
         print(f"[ERRO] JPEG server falhou: {e}")
-        # Restaura density
         adb_cmd(serial, "shell", "wm", "density", "reset")
+        adb_cmd(serial, "shell", "wm", "size", "reset")
         return 1
 
     print(f"[OK] JPEG server conectado!")
     print(f"     Frame: {screen.client.size}")
     print(f"     Display: {screen.client.display_size}")
 
-    # === 3. Captura frame ===
-    print("[INFO] Capturando frame...")
+    # === 3. Captura frame (pula frames pretos) ===
+    print("[INFO] Capturando frame (pulando frames pretos)...")
     frame_img = None
-    for _ in range(30):
+    for attempt in range(60):
         frame = screen.frame()
         if frame.image is not None:
-            frame_img = frame.image
-            break
-        time.sleep(0.2)
+            brightness = float(np.mean(frame.image))
+            if brightness > 10:
+                frame_img = frame.image
+                print(f"[OK] Frame válido no attempt {attempt + 1} (brilho={brightness:.1f})")
+                break
+            elif attempt % 10 == 0:
+                print(f"  ... frame preto (brilho={brightness:.1f}), tentando novamente...")
+        time.sleep(0.3)
 
     if frame_img is None:
-        print("[ERRO] Nenhum frame recebido!")
+        print("[ERRO] Nenhum frame válido após 60 tentativas!")
+        print("       O jogo pode não ter re-renderizado.")
+        print("       Verifique se o Clash Royale tá aberto no emulador.")
         screen.close()
         adb_cmd(serial, "shell", "wm", "density", "reset")
+        adb_cmd(serial, "shell", "wm", "size", "reset")
         return 1
 
     h, w = frame_img.shape[:2]
