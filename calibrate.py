@@ -21,9 +21,17 @@ import cv2
 import numpy as np
 
 
+def _adb_path():
+    try:
+        from clashroyalebuildabot.constants.paths import ADB_PATH
+        return ADB_PATH
+    except ImportError:
+        return "adb"
+
+
 def adb_cmd(serial, *args):
     return subprocess.run(
-        ["adb", "-s", serial, *args],
+        [_adb_path(), "-s", serial, *args],
         capture_output=True, text=True, timeout=10, check=False,
     )
 
@@ -216,10 +224,11 @@ BUTTON_HASHES = {{
     # === 7. Cleanup ===
     screen.close()
 
-    # Restaura density original
-    print(f"[INFO] Restaurando density para {original_density}...")
+    # Restaura density e size originais
+    print(f"[INFO] Restaurando display...")
     adb_cmd(serial, "shell", "wm", "density", "reset")
-    print("[OK] Density restaurado")
+    adb_cmd(serial, "shell", "wm", "size", "reset")
+    print("[OK] Display restaurado")
 
     print()
     print("=" * 60)
