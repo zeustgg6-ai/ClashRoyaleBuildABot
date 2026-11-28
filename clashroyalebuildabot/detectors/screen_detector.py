@@ -84,15 +84,19 @@ class ScreenDetector:
                 f"in_battle: timer='{text}' conf={confidence:.3f} "
                 f"parsed={parsed} shape={image.shape}"
             )
-        if parsed is None or confidence < BATTLE_TIMER_CONFIDENCE:
-            return False
+        timer_ok = parsed is not None and confidence >= BATTLE_TIMER_CONFIDENCE
         (number,) = self.elixir.read([crop(image, ELIXIR_NUMBER_BOX)])
         bar = elixir_reader.bar_shows(image)
         if ScreenDetector._debug_counter % 10 == 0:
             logger.debug(
-                f"in_battle: elixir_number={number} bar_shows={bar}"
+                f"in_battle: timer_ok={timer_ok} "
+                f"elixir_number={number} bar_shows={bar}"
             )
-        return number is not None or bar
+        if timer_ok:
+            return number is not None or bar
+        # Timer layout differs on some clients; the elixir number over the
+        # pink bar is specific enough to call a battle on its own.
+        return number is not None and bar
 
     _debug_counter: int = 0
 

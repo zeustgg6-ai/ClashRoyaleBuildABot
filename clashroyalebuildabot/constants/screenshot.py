@@ -64,4 +64,4 @@ KING_TOWER_BOXES = {
 
 # The battle timer in the top-right corner: "Time left:" (or "Overtime:")
 # above the minutes and seconds.
-TIMER_BOX = (304, 6, 368, 43)
+TIMER_BOX = (304, 0, 368, 37)
