@@ -1,7 +1,7 @@
 """Calibração: gera hashes de referência via JPEG server do bot.
 
 Usa o MESMO pipeline de captura que o bot (JPEG server no device),
-garantindo que os hashes batem exatamente com o que o bot vê.
+COM A MESMA DENSIDADE DE TELA (240 DPI) que o bot configura.
 
 IMPORTANTE: Pare o bot antes de rodar! O JPEG server aceita 1 cliente.
 
@@ -13,6 +13,7 @@ Uso:
 """
 
 import os
+import subprocess
 import sys
 import time
 
@@ -20,16 +21,27 @@ import cv2
 import numpy as np
 
 
+def adb_cmd(serial, *args):
+    return subprocess.run(
+        ["adb", "-s", serial, *args],
+        capture_output=True, text=True, timeout=10, check=False,
+    )
+
+
 def main():
     print()
     print("=" * 60)
     print("  Calibração do Detector de Tela")
-    print("  (captura via JPEG server = mesmo que o bot usa)")
+    print("  (captura via JPEG server @ 240 DPI = mesmo que o bot)")
     print("=" * 60)
     print()
 
-    # Importa do bot
     try:
+        from clashroyalebuildabot.constants.device_screen import (
+            DISPLAY_DENSITY,
+            DISPLAY_HEIGHT,
+            DISPLAY_WIDTH,
+        )
         from clashroyalebuildabot.constants.screenshot import (
             LOBBY_BATTLE_BOX,
             RESULTS_CENTRE_OK_BOX,
@@ -42,10 +54,8 @@ def main():
         from clashroyalebuildabot.utils.thumbnail import thumbnail, to_hex
     except ImportError as e:
         print(f"[ERRO] Não conseguiu importar o bot: {e}")
-        print("Rode de dentro da pasta do projeto com o venv ativado.")
         return 1
 
-    # Lê o serial do config
     serial = "127.0.0.1:16384"
     try:
         from clashroyalebuildabot.config import load_config
@@ -55,31 +65,49 @@ def main():
         pass
 
     print(f"[INFO] Device serial: {serial}")
-    print("[INFO] Iniciando JPEG server no device...")
-    print("       (pode demorar alguns segundos)")
-    print()
 
+    # === 1. Configura display igual ao bot ===
+    print(f"[INFO] Configurando display: {DISPLAY_WIDTH}x{DISPLAY_HEIGHT} @ {DISPLAY_DENSITY} DPI")
+
+    # Salva density atual
+    wm_out = adb_cmd(serial, "shell", "wm", "density")
+    original_density = None
+    for line in wm_out.stdout.splitlines():
+        if "Override" in line:
+            original_density = line.split(":")[-1].strip()
+        elif "Physical" in line and original_density is None:
+            original_density = line.split(":")[-1].strip()
+    print(f"[INFO] Density atual: {original_density}")
+
+    # Seta density e size do bot
+    adb_cmd(serial, "shell", "wm", "size", f"{DISPLAY_WIDTH}x{DISPLAY_HEIGHT}")
+    adb_cmd(serial, "shell", "wm", "density", str(DISPLAY_DENSITY))
+    print(f"[OK] Display configurado: {DISPLAY_WIDTH}x{DISPLAY_HEIGHT} @ {DISPLAY_DENSITY} DPI")
+
+    # Espera o jogo re-renderizar
+    print("[INFO] Aguardando 3s para o jogo re-renderizar...")
+    time.sleep(3)
+
+    # === 2. Inicia JPEG server ===
+    print("[INFO] Iniciando JPEG server...")
+    screen = None
     try:
         from clashroyalebuildabot.jpeg_screen import JpegScreen
         screen = JpegScreen(serial)
     except Exception as e:
-        print(f"[ERRO] Não conseguiu iniciar o JPEG server: {e}")
-        print()
-        print("Verifique:")
-        print("  - O emulador tá aberto e conectado via ADB")
-        print("  - O bot NÃO tá rodando (o server aceita 1 cliente)")
-        print("  - Rode: adb -s 127.0.0.1:16384 devices")
+        print(f"[ERRO] JPEG server falhou: {e}")
+        # Restaura density
+        adb_cmd(serial, "shell", "wm", "density", "reset")
         return 1
 
     print(f"[OK] JPEG server conectado!")
     print(f"     Frame: {screen.client.size}")
     print(f"     Display: {screen.client.display_size}")
-    print()
 
-    # Espera um frame válido
+    # === 3. Captura frame ===
     print("[INFO] Capturando frame...")
     frame_img = None
-    for attempt in range(20):
+    for _ in range(30):
         frame = screen.frame()
         if frame.image is not None:
             frame_img = frame.image
@@ -87,19 +115,19 @@ def main():
         time.sleep(0.2)
 
     if frame_img is None:
-        print("[ERRO] Nenhum frame recebido! A tela do device tá ligada?")
+        print("[ERRO] Nenhum frame recebido!")
         screen.close()
+        adb_cmd(serial, "shell", "wm", "density", "reset")
         return 1
 
     h, w = frame_img.shape[:2]
     print(f"[OK] Frame capturado: {w}x{h}")
 
-    # Salva o frame pra debug
     debug_path = "calibrate_frame.png"
     cv2.imwrite(debug_path, cv2.cvtColor(frame_img, cv2.COLOR_RGB2BGR))
     print(f"[OK] Frame salvo em {debug_path}")
 
-    # Gera os hashes
+    # === 4. Gera hashes ===
     THUMBNAIL_SIZE = (16, 6)
     boxes = {
         "battle": LOBBY_BATTLE_BOX,
@@ -109,7 +137,7 @@ def main():
 
     print()
     print("=" * 60)
-    print("  HASHES GERADOS (via JPEG server)")
+    print(f"  HASHES GERADOS (via JPEG server @ {DISPLAY_DENSITY} DPI)")
     print("=" * 60)
 
     hashes = {}
@@ -120,12 +148,11 @@ def main():
         hex_str = to_hex(thumb)
         hashes[name] = hex_str
 
-        # Cor média da região
         avg = tuple(int(x) for x in np.mean(region, axis=(0, 1)))
         print(f"  {name:12s}: box={box} region={rw}x{rh} avg_rgb={avg}")
         print(f"               hash={hex_str[:60]}...")
 
-    # Compara com hashes atuais
+    # === 5. Compara com hashes atuais ===
     print()
     print("=" * 60)
     print("  COMPARAÇÃO COM HASHES ATUAIS")
@@ -147,29 +174,26 @@ def main():
     except Exception as e:
         print(f"  [AVISO] Não conseguiu comparar: {e}")
 
-    # Pergunta se quer atualizar
+    # === 6. Atualiza screen_hashes.py (somente battle) ===
     print()
     print("=" * 60)
 
-    # Atualiza apenas o hash de battle (que é o que tá errado no lobby)
     hashes_path = os.path.join(
         "clashroyalebuildabot", "constants", "screen_hashes.py"
     )
 
-    # Preserva play_again e ok originais se a tela não é a certa pra eles
     try:
         from clashroyalebuildabot.constants.screen_hashes import BUTTON_HASHES
-        # Se tamos no lobby, play_again e ok vão dar errado — mantém os originais
         final_hashes = dict(BUTTON_HASHES)
         final_hashes["battle"] = hashes["battle"]
-        print(f"  Atualizando apenas o hash 'battle' (tela atual = lobby)")
+        print(f"  Atualizando hash 'battle' (tela atual = lobby)")
     except Exception:
         final_hashes = hashes
 
     content = '''"""The thumbnails the ScreenDetector compares frames with,
 as RGB pixels, row by row, in hex: each button's at 16x6.
 
-Generated by calibrate.py via JPEG server; don't edit.
+Generated by calibrate.py via JPEG server @ {dpi} DPI; don't edit.
 """
 
 BUTTON_HASHES = {{
@@ -183,15 +207,20 @@ BUTTON_HASHES = {{
         "{ok}"
     ),
 }}
-'''.format(**final_hashes)
+'''.format(dpi=DISPLAY_DENSITY, **final_hashes)
 
     with open(hashes_path, "w") as f:
         f.write(content)
-
     print(f"[OK] {hashes_path} atualizado!")
 
-    # Fecha o JPEG server
+    # === 7. Cleanup ===
     screen.close()
+
+    # Restaura density original
+    print(f"[INFO] Restaurando density para {original_density}...")
+    adb_cmd(serial, "shell", "wm", "density", "reset")
+    print("[OK] Density restaurado")
+
     print()
     print("=" * 60)
     print("  PRONTO! Agora inicie o bot:")
