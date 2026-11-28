@@ -20,6 +20,7 @@ to nothing, so every frame is classified as it arrives.
 """
 
 import numpy as np
+from loguru import logger
 
 from clashroyalebuildabot.constants.screen_hashes import BUTTON_HASHES
 from clashroyalebuildabot.constants.screenshot import (
@@ -85,6 +86,8 @@ class ScreenDetector:
         (number,) = self.elixir.read([crop(image, ELIXIR_NUMBER_BOX)])
         return number is not None or elixir_reader.bar_shows(image)
 
+    _debug_counter: int = 0
+
     def _shows(self, image: np.ndarray, button: str, box: Box) -> bool:
         diff = _differs(screen_thumbnail(image, box), self.references[button])
         return diff < self.threshold
@@ -92,7 +95,28 @@ class ScreenDetector:
     def run(self, image: np.ndarray) -> ScreenName:
         if self.in_battle(image):
             return ScreenName.IN_GAME
-        if self._shows(image, "battle", LOBBY_BATTLE_BOX):
+
+        battle_diff = _differs(
+            screen_thumbnail(image, LOBBY_BATTLE_BOX),
+            self.references["battle"],
+        )
+        ScreenDetector._debug_counter += 1
+        if ScreenDetector._debug_counter % 10 == 1:
+            ok_diff = _differs(
+                screen_thumbnail(image, RESULTS_OK_BOX),
+                self.references["ok"],
+            )
+            logger.debug(
+                f"Screen diffs: battle={battle_diff:.1f} "
+                f"ok={ok_diff:.1f} (threshold={self.threshold}) "
+                f"frame_shape={image.shape}"
+            )
+            if battle_diff > self.threshold:
+                from clashroyalebuildabot.utils.thumbnail import to_hex
+                thumb = screen_thumbnail(image, LOBBY_BATTLE_BOX)
+                logger.debug(f"Battle thumb hex: {to_hex(thumb)[:80]}...")
+
+        if battle_diff < self.threshold:
             return ScreenName.LOBBY
         if self._shows(image, "ok", RESULTS_OK_BOX) and self._shows(
             image, "play_again", RESULTS_PLAY_AGAIN_BOX
